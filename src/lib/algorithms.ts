@@ -7,6 +7,7 @@
 export interface Step {
   description: string;
   state: any;
+  finalAnswer?: string;
   highlightIndices?: number[];
   comparingIndices?: number[];
   swappingIndices?: number[];
@@ -88,7 +89,8 @@ export const mergeSort = (arr: number[]): Step[] => {
   steps.push({
     description: "Sorting complete!",
     state: [...array],
-    sortedIndices: Array.from({ length: array.length }, (_, i) => i)
+    sortedIndices: Array.from({ length: array.length }, (_, i) => i),
+    finalAnswer: `[${array.join(', ')}]`
   });
   return steps;
 };
@@ -147,7 +149,8 @@ export const quickSort = (arr: number[]): Step[] => {
   steps.push({
     description: "Sorting complete!",
     state: [...array],
-    sortedIndices: Array.from({ length: array.length }, (_, i) => i)
+    sortedIndices: Array.from({ length: array.length }, (_, i) => i),
+    finalAnswer: `[${array.join(', ')}]`
   });
   return steps;
 };
@@ -176,7 +179,8 @@ export const binarySearch = (arr: number[], target: number): Step[] => {
       steps.push({
         description: `Found ${target} at index ${mid}!`,
         state: [...array],
-        foundIndex: mid
+        foundIndex: mid,
+        finalAnswer: `${target} found at index ${mid}`
       });
       return steps;
     }
@@ -198,7 +202,9 @@ export const binarySearch = (arr: number[], target: number): Step[] => {
 
   steps.push({
     description: `${target} not found in the array.`,
-    state: [...array]
+    state: [...array],
+    foundIndex: -1,
+    finalAnswer: `${target} not found`
   });
   return steps;
 };
@@ -244,7 +250,8 @@ export const fractionalKnapsack = (items: { w: number, v: number }[], capacity: 
 
   steps.push({
     description: `Knapsack filled! Total Value: ${totalValue.toFixed(2)}`,
-    state: { items: sortedItems, capacity, currentWeight, totalValue, selected: [...selected] }
+    state: { items: sortedItems, capacity, currentWeight, totalValue, selected: [...selected] },
+    finalAnswer: `Maximum value: ${totalValue.toFixed(2)} (weight used: ${currentWeight}/${capacity})`
   });
 
   return steps;
@@ -329,7 +336,8 @@ export const lcs = (s1: string, s2: string): Step[] => {
     description: `LCS found: "${res}" with length ${dp[m][n]}`,
     state: { s1, s2, result: res },
     table: dp.map(row => [...row]),
-    path: [...path]
+    path: [...path],
+    finalAnswer: `LCS: "${res}" (length ${dp[m][n]})`
   });
 
   return steps;
@@ -363,7 +371,12 @@ export const power = (x: number, n: number): Step[] => {
     return finalRes;
   };
 
-  calculate(x, n);
+  const result = calculate(x, n);
+  steps.push({
+    description: `Final result: ${x}^${n} = ${result}`,
+    state: { base: x, exp: n, result },
+    finalAnswer: `${x}^${n} = ${result}`
+  });
   return steps;
 };
 
@@ -414,7 +427,21 @@ export const minMax = (arr: number[]): Step[] => {
     return { min: finalMin, max: finalMax };
   };
 
-  if (array.length > 0) findMinMax(0, array.length - 1);
+  if (array.length > 0) {
+    const result = findMinMax(0, array.length - 1);
+    steps.push({
+      description: `Final result: min = ${result.min}, max = ${result.max}`,
+      state: [...array],
+      highlightIndices: Array.from({ length: array.length }, (_, i) => i),
+      finalAnswer: `Min: ${result.min}, Max: ${result.max}`
+    });
+  } else {
+    steps.push({
+      description: 'Array is empty, no min/max values available.',
+      state: [],
+      finalAnswer: 'No min/max (empty input)'
+    });
+  }
   return steps;
 };
 
@@ -423,7 +450,13 @@ export const knapsack01 = (weights: number[], values: number[], capacity: number
   const n = weights.length;
   const dp = Array.from({ length: n + 1 }, () => Array(capacity + 1).fill(0));
 
-  steps.push({ description: "Initializing DP table for 0/1 Knapsack", state: { weights, values, capacity }, table: dp.map(row => [...row]) });
+  const baseState = { weights, values, capacity };
+
+  steps.push({
+    description: "Initializing DP table for 0/1 Knapsack",
+    state: baseState,
+    table: dp.map(row => [...row])
+  });
 
   for (let i = 1; i <= n; i++) {
     for (let w = 1; w <= capacity; w++) {
@@ -433,7 +466,7 @@ export const knapsack01 = (weights: number[], values: number[], capacity: number
         dp[i][w] = Math.max(take, skip);
         steps.push({ 
           description: `Item ${i} (W:${weights[i-1]}, V:${values[i-1]}) fits in capacity ${w}. Max of taking it (${take}) or skipping it (${skip}) is ${dp[i][w]}`, 
-          state: { i, w, take, skip }, 
+          state: { ...baseState, i, w, take, skip }, 
           table: dp.map(row => [...row]),
           highlightIndices: [i, w]
         });
@@ -441,13 +474,20 @@ export const knapsack01 = (weights: number[], values: number[], capacity: number
         dp[i][w] = dp[i - 1][w];
         steps.push({ 
           description: `Item ${i} (W:${weights[i-1]}) too heavy for capacity ${w}. Carrying over value ${dp[i][w]}`, 
-          state: { i, w }, 
+          state: { ...baseState, i, w }, 
           table: dp.map(row => [...row]),
           highlightIndices: [i, w]
         });
       }
     }
   }
+
+  steps.push({
+    description: `0/1 Knapsack complete! Maximum value: ${dp[n][capacity]}`,
+    state: { ...baseState, result: dp[n][capacity] },
+    table: dp.map(row => [...row]),
+    finalAnswer: `Maximum value: ${dp[n][capacity]}`
+  });
 
   return steps;
 };
@@ -456,6 +496,7 @@ export const naiveStringMatch = (text: string, pattern: string): Step[] => {
   const steps: Step[] = [];
   const n = text.length;
   const m = pattern.length;
+  const matchIndices: number[] = [];
 
   for (let i = 0; i <= n - m; i++) {
     steps.push({ 
@@ -475,6 +516,7 @@ export const naiveStringMatch = (text: string, pattern: string): Step[] => {
     }
     
     if (j === m) {
+      matchIndices.push(i);
       steps.push({ 
         description: `Pattern found at index ${i}!`, 
         state: { text, pattern, i },
@@ -483,6 +525,16 @@ export const naiveStringMatch = (text: string, pattern: string): Step[] => {
       });
     }
   }
+
+  const summary = matchIndices.length > 0
+    ? `Matches at indices: [${matchIndices.join(', ')}]`
+    : 'No match found';
+
+  steps.push({
+    description: summary,
+    state: { text, pattern, i: matchIndices.length > 0 ? matchIndices[matchIndices.length - 1] : 0, matchIndices },
+    finalAnswer: summary
+  });
   
   return steps;
 };
@@ -526,7 +578,8 @@ export const countOccurrences = (arr: number[], target: number): Step[] => {
   steps.push({ 
     description: `Found ${count} occurrences of ${target} (from index ${first} to ${last})`, 
     state: [...array],
-    sortedIndices: first === -1 ? [] : Array.from({ length: count }, (_, i) => first + i)
+    sortedIndices: first === -1 ? [] : Array.from({ length: count }, (_, i) => first + i),
+    finalAnswer: `Count of ${target}: ${count}`
   });
   
   return steps;
@@ -536,6 +589,7 @@ export const rabinKarp = (text: string, pattern: string): Step[] => {
   const steps: Step[] = [];
   const n = text.length;
   const m = pattern.length;
+  const matchIndices: number[] = [];
   const d = 256; // number of characters in the input alphabet
   const q = 101; // a prime number
   
@@ -566,6 +620,7 @@ export const rabinKarp = (text: string, pattern: string): Step[] => {
         if (text[i + j] !== pattern[j]) break;
       }
       if (j === m) {
+        matchIndices.push(i);
         steps.push({ description: `Pattern found at index ${i}!`, state: { text, pattern, i, p, t }, foundIndex: i });
       }
     }
@@ -576,6 +631,16 @@ export const rabinKarp = (text: string, pattern: string): Step[] => {
       steps.push({ description: `Rolling hash: new text window hash is ${t}`, state: { text, pattern, i: i + 1, p, t } });
     }
   }
+
+  const summary = matchIndices.length > 0
+    ? `Matches at indices: [${matchIndices.join(', ')}]`
+    : 'No match found';
+
+  steps.push({
+    description: summary,
+    state: { text, pattern, i: matchIndices.length > 0 ? matchIndices[matchIndices.length - 1] : 0, p, t, matchIndices },
+    finalAnswer: summary
+  });
   
   return steps;
 };
@@ -605,6 +670,14 @@ export const matrixChainMultiplication = (p: number[]): Step[] => {
       }
     }
   }
+
+  const result = n > 0 ? m[1][n] : 0;
+  steps.push({
+    description: `Matrix chain complete! Minimum scalar multiplications: ${result}`,
+    state: { p, result },
+    table: m.map(row => [...row]),
+    finalAnswer: `Minimum scalar multiplications: ${result}`
+  });
   
   return steps;
 };
@@ -639,7 +712,20 @@ export const nQueens = (n: number): Step[] => {
     return false;
   };
 
-  solve(0);
+  const solved = solve(0);
+  if (solved) {
+    steps.push({
+      description: `N-Queens solved for N=${n}.`,
+      state: board.map(row => [...row]),
+      finalAnswer: `A valid board arrangement was found for N=${n}`
+    });
+  } else {
+    steps.push({
+      description: `No solution exists for N=${n}.`,
+      state: board.map(row => [...row]),
+      finalAnswer: `No valid arrangement exists for N=${n}`
+    });
+  }
   return steps;
 };
 
@@ -701,7 +787,8 @@ export const kruskal = (edges: { u: number, v: number, w: number }[], numVertice
 
   steps.push({ 
     description: `MST complete! Total weight: ${totalWeight}`, 
-    state: { edges: sortedEdges, mst: [...mst], totalWeight }
+    state: { edges: sortedEdges, mst: [...mst], totalWeight },
+    finalAnswer: `MST total weight: ${totalWeight}`
   });
 
   return steps;
@@ -759,7 +846,11 @@ export const prim = (adj: number[][]): Step[] => {
     }
   }
 
-  steps.push({ description: `Prim's complete! Total weight: ${totalWeight}`, state: { mstEdges, totalWeight } });
+  steps.push({
+    description: `Prim's complete! Total weight: ${totalWeight}`,
+    state: { mstEdges, totalWeight },
+    finalAnswer: `MST total weight: ${totalWeight}`
+  });
   return steps;
 };
 
@@ -788,6 +879,10 @@ export const optimalMergePattern = (files: number[]): Step[] => {
     steps.push({ description: `Added merged file ${merged} back and re-sorted: [${heap.join(', ')}]`, state: { heap: [...heap], totalCost } });
   }
 
-  steps.push({ description: `All files merged! Optimal merge cost: ${totalCost}`, state: { heap: [...heap], totalCost } });
+  steps.push({
+    description: `All files merged! Optimal merge cost: ${totalCost}`,
+    state: { heap: [...heap], totalCost },
+    finalAnswer: `Optimal merge cost: ${totalCost}`
+  });
   return steps;
 };

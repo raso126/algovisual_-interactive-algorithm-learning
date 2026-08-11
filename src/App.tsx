@@ -17,22 +17,16 @@ import {
   Play, 
   RefreshCw, 
   Cpu,
-  BrainCircuit,
   ChevronLeft,
   Pause,
   SkipForward,
   SkipBack,
-  MessageSquare,
-  History,
-  Send,
   ArrowUpLeft,
   ArrowUp,
   ArrowLeft
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import * as Algos from './lib/algorithms';
-import { GoogleGenAI } from "@google/genai";
-import ReactMarkdown from 'react-markdown';
 
 // --- Types ---
 type Section = 'home' | 'divide-and-conquer' | 'greedy' | 'dp-others';
@@ -49,11 +43,145 @@ interface Algorithm {
   category: Section;
 }
 
-interface DoubtEntry {
-  question: string;
-  answer: string;
-  timestamp: number;
-}
+const formatFinalAnswer = (step?: Algos.Step): string => {
+  if (!step) return '-';
+
+  if (step.finalAnswer && step.finalAnswer.trim().length > 0) {
+    return step.finalAnswer;
+  }
+
+  if (typeof step.foundIndex === 'number') {
+    return step.foundIndex >= 0 ? `Found at index ${step.foundIndex}` : 'Not found';
+  }
+
+  const state = step.state;
+  if (state == null) return '-';
+
+  if (Array.isArray(state)) {
+    if (state.length > 0 && Array.isArray(state[0])) {
+      return state.map((row: number[]) => `[${row.join(', ')}]`).join(' ');
+    }
+    return `[${state.join(', ')}]`;
+  }
+
+  if (typeof state !== 'object') {
+    return String(state);
+  }
+
+  const stateRecord = state as Record<string, any>;
+  if (stateRecord.finalRes !== undefined) return String(stateRecord.finalRes);
+  if (stateRecord.result !== undefined) return String(stateRecord.result);
+  if (stateRecord.min !== undefined && stateRecord.max !== undefined) {
+    return `Min: ${stateRecord.min}, Max: ${stateRecord.max}`;
+  }
+  if (Array.isArray(stateRecord.matchIndices)) {
+    return stateRecord.matchIndices.length > 0
+      ? `Matches at indices: [${stateRecord.matchIndices.join(', ')}]`
+      : 'No match found';
+  }
+  if (stateRecord.totalValue !== undefined) return Number(stateRecord.totalValue).toFixed(2);
+  if (stateRecord.totalWeight !== undefined) return String(stateRecord.totalWeight);
+  if (stateRecord.totalCost !== undefined) return String(stateRecord.totalCost);
+  if (stateRecord.count !== undefined) return String(stateRecord.count);
+  if (stateRecord.foundIndex !== undefined) return `Index ${stateRecord.foundIndex}`;
+  if (stateRecord.mstEdges !== undefined && stateRecord.totalWeight !== undefined) {
+    return `Weight ${stateRecord.totalWeight}`;
+  }
+  if (stateRecord.selected !== undefined && stateRecord.totalValue !== undefined) {
+    return `Total Value ${Number(stateRecord.totalValue).toFixed(2)}`;
+  }
+
+  return step.description;
+};
+
+const formatEstimatedCount = (value: number): string => {
+  if (!Number.isFinite(value) || value < 0) return '-';
+  if (value < 1000) return `${Math.round(value)}`;
+  if (value < 1000000) return `${Math.round(value).toLocaleString()}`;
+  return value.toExponential(2);
+};
+
+const getComplexityEstimates = (algoId: string | null, inputData: string, steps: Algos.Step[]) => {
+  const tokens = inputData.split(',').map(s => s.trim()).filter(Boolean);
+  const numericTokens = tokens.map(Number).filter(value => !Number.isNaN(value));
+  const logTerm = (n: number) => Math.log2(Math.max(2, n));
+  let time = '-';
+
+  switch (algoId) {
+    case 'merge-sort':
+    case 'quick-sort':
+    case 'fractional-knapsack':
+    case 'optimal-merge': {
+      const n = Math.max(1, numericTokens.length);
+      time = `~${formatEstimatedCount(n * logTerm(n))} ops`;
+      break;
+    }
+    case 'binary-search':
+    case 'count-occurrences': {
+      const n = Math.max(1, numericTokens.length);
+      time = `~${formatEstimatedCount(logTerm(n))} checks`;
+      break;
+    }
+    case 'min-max': {
+      const n = Math.max(1, numericTokens.length);
+      time = `~${formatEstimatedCount(n)} comparisons`;
+      break;
+    }
+    case 'power': {
+      const exponent = Math.max(1, numericTokens[1] ?? 1);
+      time = `~${formatEstimatedCount(logTerm(exponent))} recursive steps`;
+      break;
+    }
+    case 'lcs': {
+      const [left = '', right = ''] = tokens;
+      const m = left.length;
+      const n = right.length;
+      time = `~${formatEstimatedCount(m * n)} cell fills`;
+      break;
+    }
+    case 'knapsack-01': {
+      const itemCount = Math.max(1, Math.floor(numericTokens.length / 2));
+      const capacity = Number(steps[0]?.state?.capacity ?? steps[steps.length - 1]?.state?.capacity ?? numericTokens[itemCount] ?? 0);
+      const safeCapacity = Math.max(1, Number.isFinite(capacity) ? capacity : 0);
+      time = `~${formatEstimatedCount(itemCount * safeCapacity)} states`;
+      break;
+    }
+    case 'matrix-chain': {
+      const dimensions = Math.max(1, numericTokens.length - 1);
+      time = `~${formatEstimatedCount(Math.pow(dimensions, 3))} ops`;
+      break;
+    }
+    case 'naive-string':
+    case 'rabin-karp': {
+      const [text = '', pattern = ''] = tokens;
+      time = `~${formatEstimatedCount(text.length * pattern.length)} comparisons`;
+      break;
+    }
+    case 'n-queens': {
+      const n = Math.max(1, numericTokens[0] ?? 1);
+      let factorial = 1;
+      for (let i = 2; i <= Math.min(n, 10); i++) factorial *= i;
+      time = n > 10 ? `~${formatEstimatedCount(factorial)}+ branches` : `~${formatEstimatedCount(factorial)} branches`;
+      break;
+    }
+    case 'kruskal': {
+      const parsedEdges = tokens.map(token => token.trim().split(/\s+/).map(Number));
+      const edgeCount = Math.max(1, parsedEdges.length);
+      const vertexCount = Math.max(1, Math.max(...parsedEdges.flatMap(edge => edge.slice(0, 2).filter(value => !Number.isNaN(value))), 0) + 1);
+      time = `~${formatEstimatedCount(edgeCount * vertexCount)} union-find checks`;
+      break;
+    }
+    case 'prim': {
+      const vertexCount = Math.max(1, Math.sqrt(Math.max(1, numericTokens.length)));
+      time = `~${formatEstimatedCount(vertexCount * vertexCount)} vertex scans`;
+      break;
+    }
+    default:
+      break;
+  }
+
+  return { time };
+};
 
 // --- Constants ---
 const ALGORITHMS: Algorithm[] = [
@@ -122,7 +250,7 @@ const ALGORITHMS: Algorithm[] = [
     category: 'greedy', 
     description: 'Finds the Minimum Spanning Tree by sorting all edges and adding them if they do not form a cycle.', 
     inputFormat: 'Edges as "u v w" separated by commas (e.g., 0 1 10, 0 2 6, 1 2 5)',
-    complexity: { theoretical: 'O(E log E)', space: 'O(V + E)' } 
+    complexity: { theoretical: 'O(EV)', space: 'O(V + E)' } 
   },
   { 
     id: 'prim', 
@@ -130,7 +258,7 @@ const ALGORITHMS: Algorithm[] = [
     category: 'greedy', 
     description: 'Finds the Minimum Spanning Tree by growing the tree one vertex at a time from an initial starting vertex.', 
     inputFormat: 'Adjacency matrix values row by row (e.g., 0, 2, 0, 6, 2, 0, 3, 8, 0, 3, 0, 0, 6, 8, 0, 0)',
-    complexity: { theoretical: 'O(E log V)', space: 'O(V + E)' } 
+    complexity: { theoretical: 'O(V^2)', space: 'O(V^2)' } 
   },
   { 
     id: 'optimal-merge', 
@@ -138,7 +266,7 @@ const ALGORITHMS: Algorithm[] = [
     category: 'greedy', 
     description: 'Merges multiple sorted files into a single sorted file with minimum total merge cost.', 
     inputFormat: 'Comma-separated file sizes (e.g., 5, 10, 20, 30)',
-    complexity: { theoretical: 'O(n log n)', space: 'O(n)' } 
+    complexity: { theoretical: 'O(n^2 log n)', space: 'O(n)' } 
   },
 
   // DP & Others
@@ -647,23 +775,59 @@ export default function App() {
   const [activeSection, setActiveSection] = useState<Section>('home');
   const [selectedAlgoId, setSelectedAlgoId] = useState<string | null>(null);
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [showComplexityGuide, setShowComplexityGuide] = useState(false);
   
   const [inputData, setInputData] = useState("");
   const [steps, setSteps] = useState<Algos.Step[]>([]);
   const [currentStepIndex, setCurrentStepIndex] = useState(-1);
   const [isPlaying, setIsPlaying] = useState(false);
-  const [aiExplanation, setAiExplanation] = useState<string | null>(null);
-  const [isExplaining, setIsExplaining] = useState(false);
-  
-  const [userDoubt, setUserDoubt] = useState("");
-  const [isAskingDoubt, setIsAskingDoubt] = useState(false);
-  const [doubtHistories, setDoubtHistories] = useState<Record<string, DoubtEntry[]>>({});
-  const [isDoubtPopupOpen, setIsDoubtPopupOpen] = useState(false);
 
   const selectedAlgo = useMemo(() => 
     ALGORITHMS.find(a => a.id === selectedAlgoId), 
     [selectedAlgoId]
   );
+
+  const studyNotes = useMemo(() => {
+    if (!selectedAlgo) return null;
+
+    return [
+      selectedAlgo.description,
+      `Target complexity: ${selectedAlgo.complexity.theoretical} time and ${selectedAlgo.complexity.space} space.`,
+      'Use the step controls to compare each state change in the visualization with the input you provided.'
+    ];
+  }, [selectedAlgo]);
+
+  const complexityGuide = useMemo(() => {
+    switch (selectedAlgoId) {
+      case 'merge-sort':
+      case 'quick-sort':
+      case 'binary-search':
+      case 'count-occurrences':
+      case 'min-max':
+      case 'fractional-knapsack':
+      case 'optimal-merge':
+        return ['n = number of input elements or files'];
+      case 'power':
+        return ['n = exponent value', 'x = base value'];
+      case 'lcs':
+        return ['m = length of the first string', 'n = length of the second string'];
+      case 'knapsack-01':
+        return ['n = number of items', 'W = knapsack capacity'];
+      case 'matrix-chain':
+        return ['n = number of matrices', 'p = array of matrix dimensions'];
+      case 'naive-string':
+      case 'rabin-karp':
+        return ['n = length of the text', 'm = length of the pattern'];
+      case 'kruskal':
+        return ['E = number of edges', 'V = number of vertices'];
+      case 'prim':
+        return ['V = number of vertices in the graph'];
+      case 'n-queens':
+        return ['N = board size / number of queens'];
+      default:
+        return [];
+    }
+  }, [selectedAlgoId]);
 
   const filteredAlgos = useMemo(() => 
     ALGORITHMS.filter(a => a.category === activeSection),
@@ -676,7 +840,7 @@ export default function App() {
     setSteps([]);
     setCurrentStepIndex(-1);
     setInputData("");
-    setAiExplanation(null);
+    setShowComplexityGuide(false);
     if (window.innerWidth < 1024) setIsSidebarOpen(false);
   };
 
@@ -772,65 +936,6 @@ export default function App() {
     }
   };
 
-  const handleExplain = async () => {
-    if (!selectedAlgo) return;
-    setIsExplaining(true);
-    try {
-      const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-      const response = await ai.models.generateContent({
-        model: "gemini-3-flash-preview",
-        contents: `Explain the ${selectedAlgo.name} algorithm in simple terms for a student. Include its main idea, how it works, and why it is useful. Keep it concise but informative.`,
-      });
-      setAiExplanation(response.text || "Could not generate explanation.");
-    } catch (e) {
-      setAiExplanation("Error connecting to AI service.");
-    } finally {
-      setIsExplaining(false);
-    }
-  };
-
-  const handleAskDoubt = async () => {
-    if (!selectedAlgo || !userDoubt.trim()) return;
-    const currentDoubt = userDoubt;
-    setUserDoubt("");
-    setIsAskingDoubt(true);
-    
-    try {
-      const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-      const response = await ai.models.generateContent({
-        model: "gemini-3-flash-preview",
-        contents: `The user has a doubt about the ${selectedAlgo.name} algorithm. 
-        Algorithm Description: ${selectedAlgo.description}
-        User's Doubt: ${currentDoubt}
-        
-        Please provide a clear, helpful, and concise answer to the user's doubt.`,
-      });
-      
-      const newEntry: DoubtEntry = {
-        question: currentDoubt,
-        answer: response.text || "I'm sorry, I couldn't process that doubt.",
-        timestamp: Date.now()
-      };
-
-      setDoubtHistories(prev => ({
-        ...prev,
-        [selectedAlgo.id]: [...(prev[selectedAlgo.id] || []), newEntry]
-      }));
-    } catch (e) {
-      const errorEntry: DoubtEntry = {
-        question: currentDoubt,
-        answer: "Error connecting to AI service. Please try again.",
-        timestamp: Date.now()
-      };
-      setDoubtHistories(prev => ({
-        ...prev,
-        [selectedAlgo.id]: [...(prev[selectedAlgo.id] || []), errorEntry]
-      }));
-    } finally {
-      setIsAskingDoubt(false);
-    }
-  };
-
   const nextStep = () => {
     if (currentStepIndex < steps.length - 1) {
       setCurrentStepIndex(prev => prev + 1);
@@ -856,6 +961,8 @@ export default function App() {
   }, [isPlaying, currentStepIndex, steps]);
 
   const currentStep = steps[currentStepIndex];
+  const finalAnswer = steps.length > 0 ? formatFinalAnswer(steps[steps.length - 1]) : '-';
+  const complexityEstimates = getComplexityEstimates(selectedAlgoId, inputData, steps);
 
   return (
     <div className="min-h-screen bg-slate-50 flex font-sans text-slate-900">
@@ -868,7 +975,7 @@ export default function App() {
         <div className="h-full flex flex-col p-6">
           <div className="flex items-center space-x-3 mb-10 px-2">
             <div className="w-10 h-10 bg-indigo-600 rounded-xl flex items-center justify-center text-white shadow-lg shadow-indigo-100">
-              <BrainCircuit size={24} />
+              <Cpu size={24} />
             </div>
             <h1 className="text-xl font-black tracking-tight text-slate-800">AlgoVisual</h1>
           </div>
@@ -946,7 +1053,6 @@ export default function App() {
                 setSteps([]);
                 setCurrentStepIndex(-1);
                 setInputData("");
-                setAiExplanation(null);
               }}
               className="p-2 text-slate-400 hover:text-indigo-600 transition-colors"
             >
@@ -1042,18 +1148,35 @@ export default function App() {
                       <h2 className="text-2xl font-black text-slate-800 mb-2">{selectedAlgo.name}</h2>
                       <p className="text-slate-500 text-sm mb-6">{selectedAlgo.description}</p>
                       
-                      <div className="grid grid-cols-3 gap-4 mb-6">
-                        <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100">
-                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Time</div>
+                      <div className="grid grid-cols-2 gap-4 mb-6">
+                        <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100 col-span-2">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Time Complexity</div>
                           <div className="text-sm font-mono font-bold text-indigo-600">{selectedAlgo.complexity.theoretical}</div>
+                          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                            <div className="text-[10px] font-mono text-slate-500">{complexityEstimates.time}</div>
+                            <button
+                              type="button"
+                              onClick={() => setShowComplexityGuide(prev => !prev)}
+                              className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-indigo-600 hover:text-indigo-700"
+                            >
+                              <Info size={12} />
+                              What do these letters mean?
+                            </button>
+                          </div>
+                          {showComplexityGuide && complexityGuide.length > 0 ? (
+                            <div className="mt-3 rounded-xl bg-white border border-slate-200 p-3">
+                              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Variable Guide</div>
+                              <ul className="space-y-1 text-[11px] text-slate-600 leading-relaxed">
+                                {complexityGuide.map((item) => (
+                                  <li key={item}>• {item}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          ) : null}
                         </div>
-                        <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100">
-                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Space</div>
-                          <div className="text-sm font-mono font-bold text-indigo-600">{selectedAlgo.complexity.space}</div>
-                        </div>
-                        <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100">
-                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Steps</div>
-                          <div className="text-sm font-mono font-bold text-indigo-600">{steps.length || '-'}</div>
+                        <div className="p-3 bg-slate-50 rounded-2xl border border-slate-100 col-span-2">
+                          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Final Answer</div>
+                          <div className="text-sm font-mono font-bold text-emerald-600 break-words">{finalAnswer}</div>
                         </div>
                       </div>
 
@@ -1101,52 +1224,26 @@ export default function App() {
 
                     <div className="bg-indigo-900 text-white p-6 rounded-3xl shadow-xl shadow-indigo-100">
                       <div className="flex items-center space-x-2 mb-4">
-                        <BrainCircuit size={20} className="text-indigo-300" />
-                        <h3 className="font-bold">AI Explanation</h3>
+                        <Info size={20} className="text-indigo-300" />
+                        <h3 className="font-bold">Study Notes</h3>
                       </div>
-                      {aiExplanation ? (
-                        <div className="text-indigo-100 text-xs leading-relaxed mb-4 max-h-48 overflow-y-auto pr-2 markdown-body">
-                          <ReactMarkdown>{aiExplanation}</ReactMarkdown>
-                        </div>
-                      ) : (
-                        <p className="text-indigo-100 text-sm leading-relaxed mb-4">
-                          Need a simpler explanation? Our AI can break it down for you.
-                        </p>
-                      )}
-                      <button 
-                        onClick={handleExplain}
-                        disabled={isExplaining}
-                        className="w-full py-2 bg-white/10 hover:bg-white/20 rounded-xl text-sm font-bold transition-all border border-white/10 flex items-center justify-center disabled:opacity-50"
-                      >
-                        {isExplaining ? <RefreshCw size={16} className="animate-spin mr-2" /> : null}
-                        {aiExplanation ? "Regenerate" : "Explain Algorithm"}
-                      </button>
+                      <div className="space-y-3 text-indigo-100 text-sm leading-relaxed">
+                        {studyNotes?.map((note) => (
+                          <p key={note}>{note}</p>
+                        ))}
+                      </div>
                     </div>
 
                     <div className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm">
-                      <div className="flex items-center justify-between mb-4">
-                        <div className="flex items-center space-x-2">
-                          <BrainCircuit size={20} className="text-indigo-600" />
-                          <h3 className="font-bold text-slate-800">Ask AI Doubts</h3>
-                        </div>
-                        <button 
-                          onClick={() => setIsDoubtPopupOpen(true)}
-                          className="p-2 hover:bg-slate-100 rounded-lg text-indigo-600 transition-colors"
-                          title="Open AI Assistant"
-                        >
-                          <MessageSquare size={18} />
-                        </button>
+                      <div className="flex items-center space-x-2 mb-4">
+                        <Cpu size={20} className="text-indigo-600" />
+                        <h3 className="font-bold text-slate-800">Quick Tips</h3>
                       </div>
-                      <p className="text-xs text-slate-500 mb-4">
-                        Have questions about {selectedAlgo.name}? Ask our AI assistant for a quick clarification.
-                      </p>
-                      <button 
-                        onClick={() => setIsDoubtPopupOpen(true)}
-                        className="w-full py-3 bg-indigo-50 text-indigo-600 rounded-xl text-sm font-bold hover:bg-indigo-100 transition-all flex items-center justify-center border border-indigo-100"
-                      >
-                        <MessageSquare size={16} className="mr-2" />
-                        Open AI Assistant
-                      </button>
+                      <ul className="space-y-3 text-sm text-slate-600 leading-relaxed">
+                        <li>Double-check the input format before running an algorithm.</li>
+                        <li>Use the step controls to compare each state change.</li>
+                        <li>Try a second input to see how the visualization changes.</li>
+                      </ul>
                     </div>
                   </div>
 
@@ -1252,11 +1349,12 @@ export default function App() {
 
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                   {filteredAlgos.map(algo => (
-                    <AlgorithmCard 
-                      key={algo.id} 
-                      algo={algo} 
-                      onClick={() => setSelectedAlgoId(algo.id)} 
-                    />
+                    <div key={algo.id}>
+                      <AlgorithmCard 
+                        algo={algo} 
+                        onClick={() => setSelectedAlgoId(algo.id)} 
+                      />
+                    </div>
                   ))}
                 </div>
               </motion.div>
@@ -1265,113 +1363,6 @@ export default function App() {
         </div>
       </main>
 
-      {/* AI Doubt Popup/Modal */}
-      <AnimatePresence>
-        {isDoubtPopupOpen && (
-          <>
-            <motion.div 
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => setIsDoubtPopupOpen(false)}
-              className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[60]"
-            />
-            <motion.div 
-              initial={{ opacity: 0, scale: 0.95, y: 20 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 20 }}
-              className="fixed inset-y-4 right-4 w-full max-w-md bg-white rounded-[32px] shadow-2xl z-[70] flex flex-col overflow-hidden border border-slate-100"
-            >
-              {/* Header */}
-              <div className="p-6 border-b border-slate-100 flex items-center justify-between bg-indigo-600 text-white">
-                <div className="flex items-center space-x-3">
-                  <div className="w-10 h-10 bg-white/20 rounded-xl flex items-center justify-center">
-                    <BrainCircuit size={24} />
-                  </div>
-                  <div>
-                    <h3 className="font-bold">AI Assistant</h3>
-                    <p className="text-[10px] opacity-70 uppercase tracking-widest">
-                      {selectedAlgo?.name || "General Help"}
-                    </p>
-                  </div>
-                </div>
-                <button 
-                  onClick={() => setIsDoubtPopupOpen(false)}
-                  className="p-2 hover:bg-white/10 rounded-lg transition-colors"
-                >
-                  <X size={20} />
-                </button>
-              </div>
-
-              {/* Chat History */}
-              <div className="flex-1 overflow-y-auto p-6 space-y-6 bg-slate-50/50">
-                {selectedAlgo && (doubtHistories[selectedAlgo.id]?.length || 0) > 0 ? (
-                  doubtHistories[selectedAlgo.id].map((entry, idx) => (
-                    <div key={idx} className="space-y-3">
-                      <div className="flex justify-end">
-                        <div className="bg-indigo-600 text-white p-4 rounded-2xl rounded-tr-none max-w-[85%] text-sm shadow-sm">
-                          {entry.question}
-                        </div>
-                      </div>
-                      <div className="flex justify-start">
-                        <div className="bg-white border border-slate-100 p-4 rounded-2xl rounded-tl-none max-w-[85%] text-sm shadow-sm markdown-body">
-                          <ReactMarkdown>{entry.answer}</ReactMarkdown>
-                        </div>
-                      </div>
-                    </div>
-                  ))
-                ) : (
-                  <div className="h-full flex flex-col items-center justify-center text-center p-10">
-                    <div className="w-16 h-16 bg-indigo-50 text-indigo-600 rounded-full flex items-center justify-center mb-4">
-                      <MessageSquare size={32} />
-                    </div>
-                    <h4 className="font-bold text-slate-800 mb-2">No doubts yet</h4>
-                    <p className="text-xs text-slate-500 leading-relaxed">
-                      Ask anything about {selectedAlgo?.name || "algorithms"} and I'll help you understand it better.
-                    </p>
-                  </div>
-                )}
-                {isAskingDoubt && (
-                  <div className="flex justify-start">
-                    <div className="bg-white border border-slate-100 p-4 rounded-2xl rounded-tl-none shadow-sm flex items-center space-x-2">
-                      <RefreshCw size={16} className="animate-spin text-indigo-600" />
-                      <span className="text-xs text-slate-500">AI is thinking...</span>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Input */}
-              <div className="p-6 border-t border-slate-100 bg-white">
-                <div className="relative">
-                  <textarea 
-                    value={userDoubt}
-                    onChange={(e) => setUserDoubt(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) {
-                        e.preventDefault();
-                        handleAskDoubt();
-                      }
-                    }}
-                    placeholder="Type your doubt here..."
-                    className="w-full p-4 pr-14 bg-slate-50 border border-slate-100 rounded-2xl text-sm focus:ring-2 focus:ring-indigo-500 outline-none resize-none h-20 transition-all"
-                  />
-                  <button 
-                    onClick={handleAskDoubt}
-                    disabled={isAskingDoubt || !userDoubt.trim()}
-                    className="absolute right-3 bottom-3 p-3 bg-indigo-600 text-white rounded-xl hover:bg-indigo-700 transition-all disabled:opacity-50 shadow-lg shadow-indigo-100"
-                  >
-                    <Send size={18} />
-                  </button>
-                </div>
-                <p className="text-[10px] text-slate-400 mt-3 text-center">
-                  Press Enter to send. Shift + Enter for new line.
-                </p>
-              </div>
-            </motion.div>
-          </>
-        )}
-      </AnimatePresence>
     </div>
   );
 }
