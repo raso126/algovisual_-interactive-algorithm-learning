@@ -977,7 +977,7 @@ export default function App() {
             <div className="w-10 h-10 bg-indigo-600 rounded-xl flex items-center justify-center text-white shadow-lg shadow-indigo-100">
               <Cpu size={24} />
             </div>
-            <h1 className="text-xl font-black tracking-tight text-slate-800">AlgoVisual</h1>
+            <h1 className="text-xl font-black tracking-tight text-slate-800">My AlgoVisual</h1>
           </div>
 
           <nav className="flex-1 space-y-2">
@@ -1074,8 +1074,9 @@ export default function App() {
               >
                 <div className="mb-12">
                   <h2 className="text-4xl font-black text-slate-800 mb-4 tracking-tight">Master Algorithms Through <span className="text-indigo-600">Visualization</span></h2>
+                  <p className="text-sm font-semibold text-indigo-600 mb-3">Created by You</p>
                   <p className="text-lg text-slate-500 max-w-2xl leading-relaxed">
-                    Interactive educational platform designed to help students understand complex algorithms through step-by-step execution and visual feedback.
+                    A personal interactive learning project designed to help you understand complex algorithms through step-by-step execution and visual feedback.
                   </p>
                 </div>
 
